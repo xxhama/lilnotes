@@ -107,14 +107,20 @@ jobs:
           find ~/Library/Caches/sherpa-rs -name '*.dylib' -exec cp -n {} target/debug/deps/ \; || true
       # --all-targets: tests, examples and mcp/tests.rs are linted too.
       - run: cargo clippy --all-targets -- -D warnings
-      # Compile tests, then copy dylibs into every build-script OUT_DIR.
-      # That directory is the only @rpath dyld searches. build.rs does this
-      # when it runs; a cache hit can mark it fresh and skip the copy.
+      # Compile tests, then copy the sherpa/onnxruntime dylibs into this
+      # package's build-script OUT_DIR. That directory is the only @rpath
+      # dyld searches. build.rs does this when it runs; a cache hit can mark
+      # it fresh and skip the copy. Only lilnotes' OUT_DIR — copying into
+      # every crate's out dir fills the runner disk.
       - run: cargo test --no-run
       - name: Stage sherpa dylibs into build-script OUT_DIR
         run: |
-          find target/debug/build -type d -name out | while read -r out; do
-            find target/debug target/debug/deps -maxdepth 1 -name '*.dylib' -exec cp -n {} "$out/" \; || true
+          shopt -s nullglob
+          for out in target/debug/build/lilnotes/*/out target/debug/build/lilnotes-*/out; do
+            for lib in target/debug/libonnxruntime*.dylib target/debug/libsherpa-onnx*.dylib \
+                       target/debug/deps/libonnxruntime*.dylib target/debug/deps/libsherpa-onnx*.dylib; do
+              cp -nL "$lib" "$out/" || true
+            done
           done
       - run: cargo test
 

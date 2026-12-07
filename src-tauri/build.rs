@@ -27,9 +27,14 @@ fn stage_sherpa_dylibs() {
             if src.extension().and_then(|ext| ext.to_str()) != Some("dylib") {
                 continue;
             }
-            let Some(name) = src.file_name() else {
+            let Some(name) = src.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
+            // Only the sherpa/onnxruntime libs are loaded via @rpath. Copying
+            // every dylib in target/ is hundreds of megabytes per OUT_DIR.
+            if !name.starts_with("libonnxruntime") && !name.starts_with("libsherpa-onnx") {
+                continue;
+            }
             let dst = out_dir.join(name);
             if dst.exists() {
                 continue;
