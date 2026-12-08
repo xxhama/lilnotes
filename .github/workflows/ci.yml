@@ -94,19 +94,34 @@ jobs:
             : > "binaries/llama-server-$TRIPLE"
             chmod +x "binaries/llama-server-$TRIPLE"
           fi
-      # --all-targets: tests, examples and mcp/tests.rs are linted too.
-      - run: cargo clippy --all-targets -- -D warnings
-      # A full-match target/ restore marks the sherpa-rs-sys build script
-      # fresh, so it never re-copies its dylibs into target/debug — but
-      # rust-cache prunes them from the saved cache, and the test binaries'
-      # @rpath only searches target/debug{,/deps} at runtime. Re-materialize
-      # them from the cached download dir so `cargo test` binaries can load.
-      # No-op on a fresh build (the build script copies them itself; -n keeps
-      # the fresh copies).
+      # sherpa-rs-sys's build script copies each dylib into target/debug and
+      # target/debug/deps, and panics if that copy fails. rust-cache restores
+      # target/debug without deps (it prunes dylibs), so clippy dies here —
+      # before a post-clippy restore could run. Seed both directories first.
+      # cp -n keeps anything a fresh build script already wrote. The test
+      # binaries' @rpath only searches target/debug{,/deps}.
       - name: Restore sherpa dylibs into target/debug
         run: |
-          mkdir -p target/debug
+          mkdir -p target/debug/deps target/debug/examples
           find ~/Library/Caches/sherpa-rs -name '*.dylib' -exec cp -n {} target/debug/ \; || true
+          find ~/Library/Caches/sherpa-rs -name '*.dylib' -exec cp -n {} target/debug/deps/ \; || true
+      # --all-targets: tests, examples and mcp/tests.rs are linted too.
+      - run: cargo clippy --all-targets -- -D warnings
+      # Compile tests, then copy the sherpa/onnxruntime dylibs into this
+      # package's build-script OUT_DIR. That directory is the only @rpath
+      # dyld searches. build.rs does this when it runs; a cache hit can mark
+      # it fresh and skip the copy. Only lilnotes' OUT_DIR — copying into
+      # every crate's out dir fills the runner disk.
+      - run: cargo test --no-run
+      - name: Stage sherpa dylibs into build-script OUT_DIR
+        run: |
+          shopt -s nullglob
+          for out in target/debug/build/lilnotes/*/out target/debug/build/lilnotes-*/out; do
+            for lib in target/debug/libonnxruntime*.dylib target/debug/libsherpa-onnx*.dylib \
+                       target/debug/deps/libonnxruntime*.dylib target/debug/deps/libsherpa-onnx*.dylib; do
+              cp -nL "$lib" "$out/" || true
+            done
+          done
       - run: cargo test
 
   # License policy: every Rust dependency must carry an allowlisted license

@@ -218,14 +218,16 @@ jobs:
 
       # A full-match target/ restore marks the sherpa-rs-sys build script
       # fresh, so it never re-copies its dylibs into target/release — and
-      # rust-cache prunes them from the saved cache. fix-bundle.sh needs
-      # them there to bundle into the .app; it fails hard if they're
-      # missing. Re-materialize from the cached download dir. No-op on a
-      # fresh build (the build script copies them itself; -n keeps those).
+      # rust-cache prunes them from the saved cache. The build script also
+      # panics if target/release/deps is missing when it does run.
+      # fix-bundle.sh needs the dylibs in target/release to bundle into the
+      # .app. Re-materialize from the cached download dir. No-op on a fresh
+      # build (the build script copies them itself; -n keeps those).
       - name: Restore sherpa dylibs into target/release
         run: |
-          mkdir -p src-tauri/target/release
+          mkdir -p src-tauri/target/release/deps src-tauri/target/release/examples
           find ~/Library/Caches/sherpa-rs -name '*.dylib' -exec cp -n {} src-tauri/target/release/ \; || true
+          find ~/Library/Caches/sherpa-rs -name '*.dylib' -exec cp -n {} src-tauri/target/release/deps/ \; || true
 
       # Builds the llama-server sidecar, runs `tauri build`, then
       # scripts/fix-bundle.sh (copies sherpa/onnxruntime dylibs into the .app,
