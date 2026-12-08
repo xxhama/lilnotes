@@ -5829,8 +5829,6 @@ Used by:
 - serde_with 3.21.0 — <https://github.com/jonasbb/serde_with/>
 - serde_with_macros 3.21.0 — <https://github.com/jonasbb/serde_with/>
 - servo_arc 0.4.3 — <https://github.com/servo/stylo>
-- signal-hook-registry 1.4.8 — <https://github.com/vorner/signal-hook>
-- signal-hook 0.3.18 — <https://github.com/vorner/signal-hook>
 - smallvec 1.15.2 — <https://github.com/servo/rust-smallvec>
 - socket2 0.6.4 — <https://github.com/rust-lang/socket2>
 - stable_deref_trait 1.2.1 — <https://github.com/storyyeller/stable_deref_trait>
@@ -8264,8 +8262,8 @@ Used by:
 - raw-window-handle 0.6.2 — <https://github.com/rust-windowing/raw-window-handle>
 - ref-cast-impl 1.0.25 — <https://github.com/dtolnay/ref-cast>
 - ref-cast 1.0.25 — <https://github.com/dtolnay/ref-cast>
-- rmcp-macros 3.5.1 — <https://github.com/modelcontextprotocol/rust-sdk/>
-- rmcp 3.5.1 — <https://github.com/modelcontextprotocol/rust-sdk/>
+- rmcp-macros 3.8.0 — <https://github.com/modelcontextprotocol/rust-sdk/>
+- rmcp 3.7.0 — <https://github.com/modelcontextprotocol/rust-sdk/>
 - rustc-hash 2.1.3 — <https://github.com/rust-lang/rustc-hash>
 - ryu 1.0.23 — <https://github.com/dtolnay/ryu>
 - semver 1.0.28 — <https://github.com/dtolnay/semver>
@@ -8275,7 +8273,7 @@ Used by:
 - serde_derive 1.0.229 — <https://github.com/serde-rs/serde>
 - serde_derive_internals 0.29.1 — <https://github.com/serde-rs/serde>
 - serde_derive_internals 0.30.0 — <https://github.com/serde-rs/serde>
-- serde_json 1.0.151 — <https://github.com/serde-rs/json>
+- serde_json 1.0.154 — <https://github.com/serde-rs/json>
 - serde_repr 0.1.20 — <https://github.com/dtolnay/serde-repr>
 - serde_urlencoded 0.7.1 — <https://github.com/nox/serde_urlencoded>
 - siphasher 1.0.3 — <https://github.com/jedisct1/rust-siphash>
@@ -8284,15 +8282,15 @@ Used by:
 - sync_wrapper 1.0.2 — <https://github.com/Actyx/sync_wrapper>
 - tauri-codegen 2.7.1 — <https://github.com/tauri-apps/tauri>
 - tauri-macros 2.7.1 — <https://github.com/tauri-apps/tauri>
-- tauri-plugin-clipboard-manager 2.4.1 — <https://github.com/tauri-apps/plugins-workspace>
-- tauri-plugin-dialog 2.8.1 — <https://github.com/tauri-apps/plugins-workspace>
-- tauri-plugin-fs 2.6.0 — <https://github.com/tauri-apps/plugins-workspace>
-- tauri-plugin-opener 2.7.0 — <https://github.com/tauri-apps/plugins-workspace>
-- tauri-plugin-shell 2.4.0 — <https://github.com/tauri-apps/plugins-workspace>
+- tauri-plugin-clipboard-manager 2.5.0 — <https://github.com/tauri-apps/plugins-workspace>
+- tauri-plugin-dialog 2.8.3 — <https://github.com/tauri-apps/plugins-workspace>
+- tauri-plugin-fs 2.7.1 — <https://github.com/tauri-apps/plugins-workspace>
+- tauri-plugin-opener 2.7.2 — <https://github.com/tauri-apps/plugins-workspace>
+- tauri-plugin-shell 2.5.0 — <https://github.com/tauri-apps/plugins-workspace>
 - tauri-runtime-wry 2.12.1 — <https://github.com/tauri-apps/tauri>
 - tauri-runtime 2.12.1 — <https://github.com/tauri-apps/tauri>
 - tauri-utils 2.10.1 — <https://github.com/tauri-apps/tauri>
-- tauri 2.12.1 — <https://github.com/tauri-apps/tauri>
+- tauri 2.12.2 — <https://github.com/tauri-apps/tauri>
 - thiserror-impl 2.0.18 — <https://github.com/dtolnay/thiserror>
 - thiserror 2.0.18 — <https://github.com/dtolnay/thiserror>
 - time-core 0.1.9 — <https://github.com/time-rs/time>
@@ -9659,7 +9657,7 @@ fn is_meta_character(c: char) -> bool {
 ### MIT License
 
 Used by:
-- schemars 1.2.2 — <https://github.com/GREsau/schemars>
+- schemars 1.2.3 — <https://github.com/GREsau/schemars>
 
 ```
 #![allow(clippy::all)]
@@ -10576,9 +10574,9 @@ SOFTWARE.
 
 Used by:
 - schemars 0.8.22 — <https://github.com/GREsau/schemars>
-- schemars 1.2.2 — <https://github.com/GREsau/schemars>
+- schemars 1.2.3 — <https://github.com/GREsau/schemars>
 - schemars_derive 0.8.22 — <https://github.com/GREsau/schemars>
-- schemars_derive 1.2.2 — <https://github.com/GREsau/schemars>
+- schemars_derive 1.2.3 — <https://github.com/GREsau/schemars>
 
 ```
 MIT License
@@ -10807,7 +10805,6 @@ Used by:
 - realfft 1.1.0 — <https://github.com/HEnquist/realfft>
 - sherpa-rs-sys 0.6.8 — <https://github.com/thewh1teagle/sherpa-rs>
 - sherpa-rs 0.6.8 — <https://github.com/thewh1teagle/sherpa-rs>
-- sigchld 0.2.4 — <https://github.com/oconnor663/sigchld.rs>
 
 ```
 MIT License
@@ -10835,8 +10832,8 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Used by:
 - tokio-stream 0.1.19 — <https://github.com/tokio-rs/tokio>
-- tokio-util 0.7.19 — <https://github.com/tokio-rs/tokio>
-- tokio 1.53.2 — <https://github.com/tokio-rs/tokio>
+- tokio-util 0.7.20 — <https://github.com/tokio-rs/tokio>
+- tokio 1.54.1 — <https://github.com/tokio-rs/tokio>
 
 ```
 MIT License
