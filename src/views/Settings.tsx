@@ -65,6 +65,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
+import AssistantSettings from "@/components/AssistantSettings";
 import NativeModelManager from "@/components/NativeModelManager";
 import OllamaManager from "@/components/OllamaManager";
 import { defaultSummaryTemplate } from "@/lib/ipc";
@@ -403,7 +404,8 @@ export default function SettingsView() {
             <div className="space-y-0.5">
               <div className="text-sm font-medium">Prompt template</div>
               <p className="text-xs text-muted-foreground">
-                {"{title}"} and {"{transcript}"} are filled in automatically.
+                {"{title}"}, {"{notes}"}, and {"{transcript}"} are filled in. Named templates are
+                below.
               </p>
             </div>
             {settings?.summaryTemplate && (
@@ -969,6 +971,8 @@ export default function SettingsView() {
           </div>
         </div>
       </section>
+
+      <AssistantSettings />
 
       {/* ------------------------------------------------------------- */}
       {/* About                                                           */}

@@ -222,6 +222,8 @@ mod tests {
             customer_id: None,
             hidden_segment_count: 0,
             asr_model: None,
+            template_name: None,
+            transcript_source: None,
         };
         let p = participants(&detail);
         assert_eq!(p.len(), 2);
