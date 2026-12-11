@@ -77,8 +77,8 @@ export interface LevelsEvent {
   systemPeak: number;
 }
 
-export function startRecording(): Promise<StartedRecording> {
-  return invoke<StartedRecording>("start_recording");
+export function startRecording(link?: ExternalLink | null): Promise<StartedRecording> {
+  return invoke<StartedRecording>("start_recording", { link: link ?? null });
 }
 
 export function stopRecording(): Promise<StoppedRecording> {
@@ -126,7 +126,9 @@ export function probeSystemAudioPermission(): Promise<boolean> {
   return invoke<boolean>("probe_system_audio_permission");
 }
 
-export function openPrivacySettings(section: "microphone" | "systemAudio"): Promise<void> {
+export function openPrivacySettings(
+  section: "microphone" | "systemAudio" | "calendars",
+): Promise<void> {
   return invoke("open_privacy_settings", { section });
 }
 
@@ -192,6 +194,14 @@ export interface AppSettings {
   mcpPort: number;
   /** Bearer token agents must send; null until the server was enabled once. */
   mcpToken: string | null;
+  /** Names and product terms prepended to Whisper and the summarizer. */
+  vocabulary: string;
+  /** Default summary template name. Null means General. */
+  activeTemplate: string | null;
+  /** Google OAuth desktop client id. Null uses a build-time default. */
+  googleClientId: string | null;
+  /** Zoom OAuth client id. Null uses a build-time default. */
+  zoomClientId: string | null;
 }
 
 /** Live AEC aggressiveness preset (serde lowercase). */
@@ -335,6 +345,10 @@ export interface MeetingSummary {
   speakerCount: number;
   preview: string | null;
   hasAudio: boolean;
+  /** Which field a search hit came from: title, notes, summary, transcript, persona. */
+  hitField: string | null;
+  /** Short quote from that field. */
+  hitSnippet: string | null;
 }
 
 export interface MeetingDetail {
@@ -369,6 +383,10 @@ export interface MeetingDetail {
    * was tracked. Shown as "Transcribed with: <label>" and used as the default
    * for the re-transcribe dropdown. */
   asrModel: string | null;
+  /** Summary template chosen for this meeting. Null uses the settings default. */
+  templateName: string | null;
+  /** local, zoom, or google_meet. Null until a transcript exists. */
+  transcriptSource: string | null;
 }
 
 export function listMeetings(search?: string): Promise<MeetingSummary[]> {
@@ -719,6 +737,8 @@ export interface SpeakerCandidates {
   customerName: string | null;
   /** Personas confirmed in that customer's meetings. */
   customerRoster: CustomerRosterEntry[];
+  /** Display names from the calendar invite. Unconfirmed until a persona is picked. */
+  attendees: string[];
 }
 
 export function speakerPersonaCandidates(meetingId: number): Promise<SpeakerCandidates> {
@@ -877,4 +897,196 @@ export function listCustomerSummaries(customerId: number): Promise<CustomerRollu
 
 export function onCustomerSummaryToken(cb: (e: CustomerSummaryToken) => void): Promise<UnlistenFn> {
   return listen<CustomerSummaryToken>("customer-summary:token", (ev) => cb(ev.payload));
+}
+
+// ---------------------------------------------------------------------------
+// Meeting assistant: calendar, accounts, tasks, ask, follow-up
+// ---------------------------------------------------------------------------
+
+export interface ExternalLink {
+  title: string | null;
+  startMs: number;
+  endMs: number;
+  eventkitId: string | null;
+  googleEventId: string | null;
+  zoomMeetingId: string | null;
+  zoomUuid: string | null;
+  meetCode: string | null;
+  joinUrl: string | null;
+  attendees: string[];
+  attendeeEmails: string[];
+}
+
+export interface AccountStatus {
+  googleConnected: boolean;
+  googleEmail: string | null;
+  zoomConnected: boolean;
+  zoomEmail: string | null;
+  googleClientId: string | null;
+  zoomClientId: string | null;
+  zoomSecretSet: boolean;
+  googleRedirect: string;
+  zoomRedirect: string;
+}
+
+export interface TemplateInfo {
+  name: string;
+  body: string;
+  builtin: boolean;
+  customized: boolean;
+}
+
+export interface TaskRow {
+  id: number;
+  customerId: number | null;
+  sourceMeetingId: number | null;
+  sourceStartMs: number | null;
+  title: string;
+  description: string | null;
+  status: string;
+  priority: string;
+  dueAtMs: number | null;
+  origin: string;
+  snippet: string | null;
+  owner: string | null;
+}
+
+export interface Citation {
+  startMs: number | null;
+  meetingId: number | null;
+  text: string;
+}
+
+export interface AskAnswer {
+  answer: string;
+  citations: Citation[];
+}
+
+export interface FollowUpDraft {
+  subject: string;
+  body: string;
+  docUrl: string | null;
+  gmailDraftId: string | null;
+  zoomJoinUrl: string | null;
+}
+
+export interface FollowUpView {
+  subject: string;
+  body: string;
+  emails: string[];
+  saved: FollowUpDraft | null;
+}
+
+export interface PublishedFollowUp {
+  gmailDraftId: string | null;
+  docUrl: string | null;
+  zoomJoinUrl: string | null;
+  calendarEventId: string | null;
+}
+
+export function listUpcoming(): Promise<ExternalLink[]> {
+  return invoke<ExternalLink[]>("list_upcoming");
+}
+
+export function onCalendarSoon(cb: (link: ExternalLink) => void): Promise<UnlistenFn> {
+  return listen<ExternalLink>("calendar:soon", (ev) => cb(ev.payload));
+}
+
+export function accountStatus(): Promise<AccountStatus> {
+  return invoke<AccountStatus>("account_status");
+}
+
+export function connectGoogle(): Promise<string> {
+  return invoke<string>("connect_google");
+}
+
+export function connectZoom(): Promise<string> {
+  return invoke<string>("connect_zoom");
+}
+
+export function disconnectAccount(provider: "google" | "zoom"): Promise<void> {
+  return invoke<void>("disconnect_account", { provider });
+}
+
+export function setZoomClientSecret(secret: string): Promise<void> {
+  return invoke<void>("set_zoom_client_secret", { secret });
+}
+
+export function listSummaryTemplates(): Promise<TemplateInfo[]> {
+  return invoke<TemplateInfo[]>("list_summary_templates");
+}
+
+export function saveSummaryTemplate(name: string, body: string): Promise<void> {
+  return invoke<void>("save_summary_template", { name, body });
+}
+
+export function resetSummaryTemplate(name: string): Promise<void> {
+  return invoke<void>("reset_summary_template", { name });
+}
+
+export function setMeetingTemplate(meetingId: number, name: string | null): Promise<void> {
+  return invoke<void>("set_meeting_template", { meetingId, name });
+}
+
+export function listMeetingTasks(meetingId: number): Promise<TaskRow[]> {
+  return invoke<TaskRow[]>("list_meeting_tasks", { meetingId });
+}
+
+export function listCustomerTasks(customerId: number): Promise<TaskRow[]> {
+  return invoke<TaskRow[]>("list_customer_tasks", { customerId });
+}
+
+export function setTaskStatus(
+  taskId: number,
+  status: "suggested" | "open" | "done",
+): Promise<void> {
+  return invoke<void>("set_task_status", { taskId, status });
+}
+
+export function askMeeting(meetingId: number, question: string): Promise<AskAnswer> {
+  return invoke<AskAnswer>("ask_meeting", { meetingId, question });
+}
+
+export function askCustomer(customerId: number, question: string): Promise<AskAnswer> {
+  return invoke<AskAnswer>("ask_customer", { customerId, question });
+}
+
+export function draftFollowUp(meetingId: number): Promise<FollowUpView> {
+  return invoke<FollowUpView>("draft_follow_up", { meetingId });
+}
+
+export function publishFollowUp(
+  meetingId: number,
+  subject: string,
+  body: string,
+  emails: string[],
+  createDoc: boolean,
+  scheduleZoom: boolean,
+  startMs: number | null,
+): Promise<PublishedFollowUp> {
+  return invoke<PublishedFollowUp>("publish_follow_up", {
+    meetingId,
+    subject,
+    body,
+    emails,
+    createDoc,
+    scheduleZoom,
+    startMs,
+  });
+}
+
+export function exportMeetingMarkdown(meetingId: number, path: string): Promise<void> {
+  return invoke<void>("export_meeting_markdown", { meetingId, path });
+}
+
+export function customerBrief(customerId: number): Promise<string> {
+  return invoke<string>("customer_brief", { customerId });
+}
+
+export function importCloudTranscript(meetingId: number, replace: boolean): Promise<string> {
+  return invoke<string>("import_cloud_transcript", { meetingId, replace });
+}
+
+export function importCloudMeeting(link: ExternalLink): Promise<number> {
+  return invoke<number>("import_cloud_meeting", { link });
 }

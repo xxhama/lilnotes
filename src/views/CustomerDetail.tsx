@@ -16,8 +16,11 @@ import {
   Users,
 } from "lucide-react";
 
+import AskPanel from "@/components/AskPanel";
 import CustomerAvatar from "@/components/CustomerAvatar";
 import CustomerSummaryPanel from "@/components/CustomerSummaryPanel";
+import TaskList from "@/components/TaskList";
+import { Markdown } from "@/components/SummaryPanel";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -54,6 +57,7 @@ import {
   mergeCustomers,
   renameCustomer,
   searchCustomerMeetings,
+  customerBrief,
   updateCustomerNotes,
   type CustomerDetail as Customer,
   type CustomerSearchResult,
@@ -128,6 +132,20 @@ export default function CustomerDetailView({ customerId, focusMeetings, onNaviga
   const [merging, setMerging] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [brief, setBrief] = useState<string | null>(null);
+  const [briefBusy, setBriefBusy] = useState(false);
+
+  const loadBrief = useCallback(async () => {
+    setBriefBusy(true);
+    setError(null);
+    try {
+      setBrief(await customerBrief(id));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBriefBusy(false);
+    }
+  }, [id]);
 
   // Auto-scroll target when returning from a meeting opened from this customer
   // (focusMeetings set by MeetingDetail's back button).
@@ -490,6 +508,62 @@ export default function CustomerDetailView({ customerId, focusMeetings, onNaviga
                   ))}
                 </div>
               )}
+            </section>
+
+            <section className="space-y-1.5">
+              <h2 className="text-xs font-medium text-muted-foreground">Tasks</h2>
+              <div className="rounded-lg border bg-card">
+                <TaskList
+                  customerId={id}
+                  onOpenMeeting={(meetingId) =>
+                    onNavigate({
+                      name: "meeting",
+                      meetingId: String(meetingId),
+                      fromCustomerId: String(id),
+                    })
+                  }
+                />
+              </div>
+            </section>
+
+            <section className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-medium text-muted-foreground">Brief</h2>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={briefBusy}
+                  onClick={() => void loadBrief()}
+                >
+                  {briefBusy ? <Loader2 className="animate-spin" /> : "Prepare brief"}
+                </Button>
+              </div>
+              {brief && (
+                <div className="rounded-lg border bg-card p-3">
+                  <Markdown text={brief} className="text-sm text-foreground" />
+                </div>
+              )}
+              <p className="text-[11px] text-muted-foreground">
+                Built on this Mac from the rollup, the last summary, and open tasks.
+              </p>
+            </section>
+
+            <section className="space-y-1.5">
+              <h2 className="text-xs font-medium text-muted-foreground">Ask</h2>
+              <div className="rounded-lg border bg-card">
+                <AskPanel
+                  customerId={id}
+                  onCite={(meetingId) => {
+                    if (meetingId != null) {
+                      onNavigate({
+                        name: "meeting",
+                        meetingId: String(meetingId),
+                        fromCustomerId: String(id),
+                      });
+                    }
+                  }}
+                />
+              </div>
             </section>
 
             {/* Notes */}

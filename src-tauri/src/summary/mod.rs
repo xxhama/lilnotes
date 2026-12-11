@@ -58,11 +58,115 @@ Concrete things others will DO — not decisions or topics — grouped by owner.
 ## Open questions
 Bullet list of unresolved questions or topics deferred for later. If none, write "None".
 
-Rules: base everything strictly on the transcript — never invent facts, names, or dates. Keep the whole summary under 400 words. Refer to "Me" as the note-taker.
+Rules: base everything strictly on the transcript and the private notes — never invent facts, names, or dates. The private notes are the note-taker's own words and the outline of what mattered. Expand those points from the transcript. Do not reprint the notes verbatim, and do not present them as text you wrote. Keep the whole summary under 400 words. Refer to "Me" as the note-taker.
+
+Private notes:
+
+{notes}
 
 Transcript:
 
 {transcript}"#;
+
+/// 1:1 template. Same placeholders as the general template.
+pub const TEMPLATE_ONE_ON_ONE: &str = r#"You are writing notes for a one-on-one ("{title}"). Timestamps and speaker names are in the transcript. The note-taker is "Me".
+
+Write Markdown with exactly these sections:
+
+## How they're doing
+2-3 sentences on the other person's updates, concerns, and tone. If nobody else spoke, write "None".
+
+## Topics
+Bullets of what was actually discussed. Skip small talk.
+
+## Commitments
+Bullets of who will do what. End each with ` — **Owner**`. One action per bullet. If none, write "None".
+
+## Follow up next time
+Bullets to raise in the next 1:1. If none, write "None".
+
+Rules: use the private notes as the outline and the transcript as the evidence. Do not reprint the notes verbatim. Never invent facts. Under 350 words.
+
+Private notes:
+
+{notes}
+
+Transcript:
+
+{transcript}"#;
+
+/// Customer-call template.
+pub const TEMPLATE_CUSTOMER_CALL: &str = r#"You are writing notes for a customer call ("{title}"). The note-taker is "Me".
+
+Write Markdown with exactly these sections:
+
+## What they need
+2-4 sentences on the customer's goal, constraint, or problem, in their words where possible.
+
+## What we said
+Bullets of commitments, pricing, dates, and product facts that were actually stated.
+
+## Action items
+Bullets, one action each, ending with ` — **Owner**`. Put "Me" items first. If none, write "None".
+
+## Risks
+Bullets of objections, blockers, or missing information. If none, write "None".
+
+Rules: private notes are the outline; the transcript is the evidence. Do not reprint the notes verbatim. Never invent facts, prices, or dates. Under 400 words.
+
+Private notes:
+
+{notes}
+
+Transcript:
+
+{transcript}"#;
+
+/// User-interview template.
+pub const TEMPLATE_USER_INTERVIEW: &str = r#"You are writing notes for a user interview ("{title}"). The note-taker is "Me". Prefer what the participant said over what "Me" said.
+
+Write Markdown with exactly these sections:
+
+## Who this was
+1-2 sentences of context the participant gave about themselves. If none, write "None".
+
+## What they do today
+Bullets of current behavior, tools, and workarounds.
+
+## Quotes
+3-6 short quotes that capture their words, each with a timestamp like `[mm:ss]`. If none, write "None".
+
+## Pain
+Bullets of friction, unmet needs, or surprises. If none, write "None".
+
+## Follow-ups
+Questions still open. If none, write "None".
+
+Rules: private notes are the outline; the transcript is the evidence. Do not reprint the notes verbatim. Never invent quotes. Under 450 words.
+
+Private notes:
+
+{notes}
+
+Transcript:
+
+{transcript}"#;
+
+/// Built-in summary formats. Custom rows in `summary_templates` override a
+/// name; unknown names fall through to General.
+pub fn builtin_template(name: &str) -> Option<&'static str> {
+    match name {
+        "General" | "" => Some(DEFAULT_TEMPLATE),
+        "1:1" => Some(TEMPLATE_ONE_ON_ONE),
+        "Customer call" => Some(TEMPLATE_CUSTOMER_CALL),
+        "User interview" => Some(TEMPLATE_USER_INTERVIEW),
+        _ => None,
+    }
+}
+
+pub fn builtin_template_names() -> &'static [&'static str] {
+    &["General", "1:1", "Customer call", "User interview"]
+}
 
 /// Template for the customer-level "recent topics" rollup. `{customer}` is
 /// the customer name; `{summaries}` is replaced with the recent meetings'
@@ -194,12 +298,28 @@ pub fn transcript_text(
     out
 }
 
-/// Fill the template placeholders.
-pub fn build_prompt(template: &str, title: &str, transcript: &str) -> String {
-    template
+/// Fill the template placeholders. `{notes}` is the note-taker's private
+/// notes. A template that never mentions `{notes}` still receives them when
+/// they are non-empty, so an older custom prompt cannot silently ignore the
+/// outline the user typed.
+pub fn build_prompt(template: &str, title: &str, transcript: &str, notes: &str) -> String {
+    let notes_block = if notes.trim().is_empty() {
+        "(none)".to_string()
+    } else {
+        notes.trim().to_string()
+    };
+    let mut out = template
         .replace("{title}", title)
         .replace("{transcript}", transcript)
-        .replace("{today}", &Local::now().format("%Y-%m-%d").to_string())
+        .replace("{notes}", &notes_block)
+        .replace("{today}", &Local::now().format("%Y-%m-%d").to_string());
+    if !template.contains("{notes}") && !notes.trim().is_empty() {
+        out.push_str(
+            "\n\nPrivate notes from the note-taker (the outline — do not reprint verbatim):\n",
+        );
+        out.push_str(notes.trim());
+    }
+    out
 }
 
 /// Prompt for generating a short meeting title from the just-generated
@@ -284,20 +404,27 @@ mod tests {
 
     #[test]
     fn template_substitution() {
-        let p = build_prompt("T={title} X={transcript}", "Standup", "hello");
+        let p = build_prompt("T={title} X={transcript}", "Standup", "hello", "");
         assert_eq!(p, "T=Standup X=hello");
+    }
+
+    #[test]
+    fn notes_are_appended_when_the_template_has_no_placeholder() {
+        let p = build_prompt("T={title}", "Standup", "hello", "pricing");
+        assert!(p.contains("pricing"));
+        assert!(p.starts_with("T=Standup"));
     }
 
     #[test]
     fn today_substitution() {
         // A template with {today} gets a YYYY-MM-DD-shaped date.
-        let p = build_prompt("{today}", "Standup", "hello");
+        let p = build_prompt("{today}", "Standup", "hello", "");
         assert!(
             chrono::NaiveDate::parse_from_str(&p, "%Y-%m-%d").is_ok(),
             "expected a YYYY-MM-DD date, got {p}"
         );
         // A template without {today} is unchanged (no-op replace).
-        let p2 = build_prompt("T={title} X={transcript}", "Standup", "hello");
+        let p2 = build_prompt("T={title} X={transcript}", "Standup", "hello", "");
         assert_eq!(p2, "T=Standup X=hello");
     }
 }

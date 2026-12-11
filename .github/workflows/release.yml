@@ -33,10 +33,17 @@ name: Release
 # files + CHANGELOG. The repo setting "Allow GitHub Actions to create and
 # approve pull requests" must be enabled for the GITHUB_TOKEN path.
 #
-# The app is ad-hoc signed (no Apple Developer ID yet), so the release notes
-# include the Gatekeeper workaround users need on first launch. When a
-# Developer ID is available, add codesign + notarytool steps to the `build`
-# job (before "Attest build provenance") and to scripts/fix-bundle.sh.
+# Signing and notarization run inside scripts/fix-bundle.sh when these
+# secrets are set. Without them the build stays ad-hoc signed and the
+# install notes explain the Gatekeeper workaround.
+#   APPLE_SIGNING_IDENTITY  "Developer ID Application: Name (TEAMID)"
+#   APPLE_ID                Apple ID email for notarytool
+#   APPLE_PASSWORD          app-specific password
+#   APPLE_TEAM_ID           10-character team id
+#   TAURI_SIGNING_PRIVATE_KEY          contents of src-tauri/updater.key
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD empty if the key was generated with no password
+# The updater archive is produced after fix-bundle re-signs, and published as
+# latest.json plus the .app.tar.gz next to the DMG.
 #
 # Actions are pinned to commit SHAs; Dependabot (github-actions) bumps them.
 
@@ -233,6 +240,15 @@ jobs:
       # scripts/fix-bundle.sh (copies sherpa/onnxruntime dylibs into the .app,
       # ad-hoc re-signs, and re-creates the DMG from the fixed bundle).
       - name: Build app
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          RELEASE_TAG: ${{ steps.rel.outputs.tag }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: npm run tauri:build
 
       - name: Collect artifacts
@@ -247,6 +263,11 @@ jobs:
           fi
           mkdir -p dist-release
           cp "$DMG" dist-release/
+          # Updater files are written by fix-bundle.sh only when the signing
+          # key secret is set. Copy them alongside the DMG when they exist.
+          if [ -d ../../dist-release ]; then
+            cp -n ../../dist-release/* dist-release/ || true
+          fi
           cd dist-release
           shasum -a 256 ./* > checksums.txt
           cat checksums.txt

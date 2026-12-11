@@ -15,16 +15,21 @@ otherwise.
 
 Only the latest release on the
 [Releases page](https://github.com/xxhama/lilnotes/releases) receives
-fixes. There is no auto-updater yet, so check that page or watch the repo
-for releases.
+fixes. The app checks GitHub Releases for a signed update and installs
+it only after you confirm. Until a release is signed with the updater key,
+that check finds nothing and you install the DMG by hand.
 
 ## What LilNotes protects, and how
 
-- **Everything stays on the Mac.** Audio, transcripts, summaries, notes and
+- **Recordings stay on the Mac.** Audio, transcripts, summaries, notes and
   speaker voiceprints are stored under
-  `~/Library/Application Support/com.lilnotes/`. The app makes no network
-  requests except model downloads the user starts and localhost calls to
-  Ollama or the bundled llama.cpp sidecar. There is no telemetry.
+  `~/Library/Application Support/com.lilnotes/`. Transcription, diarization,
+  and summaries run on device. The app makes no network requests except
+  model downloads the user starts, localhost calls to Ollama or the bundled
+  llama.cpp sidecar, a signed update check against GitHub Releases, and —
+  only after the user connects an account and confirms the action — Google
+  or Zoom calls that pull a cloud transcript or publish a reviewed follow-up.
+  OAuth tokens live in the Keychain. There is no telemetry.
 - **Database encryption.** The SQLite database is encrypted with SQLCipher.
   The 256-bit key is generated on first run and stored in the macOS login
   Keychain (service `com.lilnotes`). Deleting the key makes the database

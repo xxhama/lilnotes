@@ -5,6 +5,14 @@
 	<!-- Microphone input -->
 	<key>com.apple.security.device.audio-input</key>
 	<true/>
+	<!-- Required once Hardened Runtime is on for notarization. Metal, whisper,
+	     and the sherpa dylibs copied in by fix-bundle.sh need these. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
 	<!-- App Sandbox stays off for v1: Core Audio process taps are fragile
 	     under sandbox and there is no Mac App Store target. Hardened Runtime
 	     is enabled at signing time for notarization (milestone 8). -->

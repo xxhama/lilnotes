@@ -25,6 +25,7 @@ import {
   stopRecording,
   transcribeMeeting,
   updateMeetingNotes,
+  type ExternalLink,
   type LevelsEvent,
   type PermissionStatus,
   type StoppedRecording,
@@ -38,6 +39,9 @@ interface Props {
   /** True when the Record route is the current route. */
   active: boolean;
   onNavigate: (route: Route) => void;
+  /** Calendar event to attach when the next recording starts. */
+  startLink?: ExternalLink | null;
+  onStartLinkConsumed?: () => void;
   /** Tray-triggered auto-start signal; consumed once then cleared. */
   autoStart?: boolean;
   /** Tray-triggered auto-stop signal; consumed once then cleared. */
@@ -78,6 +82,8 @@ function fmtSavedAt(ms: number): string {
  */
 export default function RecordingView({
   active,
+  startLink,
+  onStartLinkConsumed,
   onNavigate,
   autoStart,
   autoStop,
@@ -100,6 +106,10 @@ export default function RecordingView({
   const [notesStatus, setNotesStatus] = useState<"modified" | "saving" | "saved">("saved");
   const [savedAtMs, setSavedAtMs] = useState<number | null>(null);
   const notesRef = useRef<string>("");
+  const startLinkRef = useRef(startLink);
+  startLinkRef.current = startLink;
+  const onStartLinkConsumedRef = useRef(onStartLinkConsumed);
+  onStartLinkConsumedRef.current = onStartLinkConsumed;
   const saveTimer = useRef<number | null>(null);
   const holdTimer = useRef<number | null>(null);
   const saveGen = useRef(0);
@@ -176,7 +186,9 @@ export default function RecordingView({
 
     setPhase("starting");
     try {
-      const started = await startRecording(); // may block on the TCC prompt
+      const link = startLinkRef.current ?? null;
+      const started = await startRecording(link); // may block on the TCC prompt
+      if (link) onStartLinkConsumedRef.current?.();
       setLive(started.liveTranscription);
       setMeetingId(started.meetingId);
       if (started.liveTranscriptionError) {

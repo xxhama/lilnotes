@@ -139,6 +139,7 @@ impl ChannelBuffer {
         &mut self,
         engine: &AsrEngine,
         vp: Option<&LiveVoiceprint>,
+        vocab: &str,
     ) -> Result<Vec<Segment>, String> {
         if self.buf.is_empty() {
             return Ok(Vec::new());
@@ -151,10 +152,11 @@ impl ChannelBuffer {
             return Ok(Vec::new());
         }
 
-        let prompt = if self.prompt.is_empty() {
+        let combined = whisper_prompt(vocab, &self.prompt);
+        let prompt = if combined.is_empty() {
             None
         } else {
-            Some(self.prompt.as_str())
+            Some(combined.as_str())
         };
         let raw = engine.transcribe_chunk(&self.buf, prompt)?;
 
@@ -212,10 +214,17 @@ pub struct SessionChunker {
     system: ChannelBuffer,
     collected: Vec<Segment>,
     live_vp: Option<Arc<LiveVoiceprint>>,
+    /// Names and product terms prepended to every Whisper prompt.
+    vocab: String,
 }
 
 impl SessionChunker {
-    pub fn new(app: AppHandle, session_id: String, live_vp: Option<Arc<LiveVoiceprint>>) -> Self {
+    pub fn new(
+        app: AppHandle,
+        session_id: String,
+        live_vp: Option<Arc<LiveVoiceprint>>,
+        vocab: String,
+    ) -> Self {
         Self {
             app,
             session_id,
@@ -223,6 +232,7 @@ impl SessionChunker {
             system: ChannelBuffer::new(Source::System),
             collected: Vec::new(),
             live_vp,
+            vocab,
         }
     }
 
@@ -230,13 +240,14 @@ impl SessionChunker {
         // Clone the Arc upfront so we don't borrow self while mutating the
         // channel buffer.
         let vp = self.live_vp.clone();
+        let vocab = self.vocab.clone();
         let ch = match chunk.source {
             Source::Mic => &mut self.mic,
             Source::System => &mut self.system,
         };
         ch.buf.extend_from_slice(&chunk.samples);
         if ch.should_flush() {
-            let segments = ch.flush(engine, vp.as_deref())?;
+            let segments = ch.flush(engine, vp.as_deref(), &vocab)?;
             self.emit(segments);
         }
         Ok(())
@@ -246,9 +257,10 @@ impl SessionChunker {
     /// ordered by start time. Remainders are flushed without live ID —
     /// they're typically too short for a reliable embedding.
     pub fn finish(mut self, engine: &AsrEngine) -> Result<Vec<Segment>, String> {
-        let mic = self.mic.flush(engine, None)?;
+        let vocab = self.vocab.clone();
+        let mic = self.mic.flush(engine, None, &vocab)?;
         self.emit(mic);
-        let system = self.system.flush(engine, None)?;
+        let system = self.system.flush(engine, None, &vocab)?;
         self.emit(system);
         self.collected.sort_by_key(|s| s.start_ms);
         Ok(self.collected)
@@ -277,11 +289,12 @@ pub fn spawn_live_worker(
     rx: crossbeam_channel::Receiver<LiveChunk>,
     session_id: String,
     live_vp: Option<Arc<LiveVoiceprint>>,
+    vocab: String,
 ) -> std::thread::JoinHandle<Result<Vec<Segment>, String>> {
     std::thread::Builder::new()
         .name("asr-live".into())
         .spawn(move || {
-            let mut chunker = SessionChunker::new(app.clone(), session_id.clone(), live_vp);
+            let mut chunker = SessionChunker::new(app.clone(), session_id.clone(), live_vp, vocab);
             let mut worker_err: Option<String> = None;
             while let Ok(chunk) = rx.recv() {
                 if let Err(e) = chunker.feed(&chunk, &engine) {
@@ -309,14 +322,26 @@ pub fn spawn_live_worker(
 
 /// Batch: transcribe two finished channel recordings (FLAC, or legacy WAV)
 /// through the same chunker, emitting `asr:segment` events along the way.
+fn whisper_prompt(vocab: &str, rolling: &str) -> String {
+    let vocab = vocab.trim();
+    let rolling = rolling.trim();
+    match (vocab.is_empty(), rolling.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => vocab.to_string(),
+        (true, false) => rolling.to_string(),
+        (false, false) => format!("{vocab} {rolling}"),
+    }
+}
+
 pub fn transcribe_wavs(
     app: AppHandle,
     engine: &AsrEngine,
     session_id: String,
     mic_wav: &str,
     system_wav: &str,
+    vocab: &str,
 ) -> Result<Vec<Segment>, String> {
-    let mut chunker = SessionChunker::new(app.clone(), session_id.clone(), None);
+    let mut chunker = SessionChunker::new(app.clone(), session_id.clone(), None, vocab.to_string());
     for (path, source) in [(mic_wav, Source::Mic), (system_wav, Source::System)] {
         let (_, samples) = crate::audio::codec::read_mono_f32(path)?;
         eprintln!(
