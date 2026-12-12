@@ -118,6 +118,16 @@ function orderPersonaItems(
   for (const s of candidates?.voiceMatches[raw] ?? []) {
     add(s.personaId, `${Math.round(s.score * 100)}%`, "Voice match");
   }
+  const invite = new Set(
+    (candidates?.attendees ?? []).map((n) => n.trim().toLowerCase()).filter(Boolean),
+  );
+  if (invite.size > 0) {
+    for (const p of personas) {
+      if (invite.has(p.displayName.trim().toLowerCase())) {
+        add(p.id, "Name on the calendar", "On the invite");
+      }
+    }
+  }
   if (candidates?.customerName) {
     const group = `From ${candidates.customerName}`;
     for (const r of candidates.customerRoster) {

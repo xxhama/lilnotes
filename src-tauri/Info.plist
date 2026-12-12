@@ -2,9 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>LilNotes records your microphone during meetings so it can transcribe what you say. Audio never leaves this Mac.</string>
-	<key>NSAudioCaptureUsageDescription</key>
-	<string>LilNotes records system audio during meetings so it can transcribe what other participants say. Audio never leaves this Mac.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>LilNotes reads your calendar to title a recording, suggest who is in the meeting, and remind you when a call is about to start. It does not change events unless you schedule a follow-up.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>LilNotes reads your calendar to title a recording, suggest who is in the meeting, and remind you when a call is about to start. It does not change events unless you schedule a follow-up.</string>
 </dict>
 </plist>

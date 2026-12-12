@@ -95,6 +95,10 @@ pub struct MeetingSummary {
     pub speaker_count: i64,
     pub preview: Option<String>,
     pub has_audio: bool,
+    /// Which field a search hit came from: title, notes, summary, persona, transcript.
+    pub hit_field: Option<String>,
+    /// Short excerpt of that field. Null when the list is not filtered.
+    pub hit_snippet: Option<String>,
 }
 
 /// Filter/pagination for `list_meetings_filtered` (MCP `list_meetings`).
@@ -184,6 +188,10 @@ pub struct MeetingDetail {
     /// to it. Echo-clean re-transcribes keep this model instead of jumping to
     /// the current global setting.
     pub asr_model: Option<String>,
+    /// Summary template name chosen for this meeting. Null uses the setting.
+    pub template_name: Option<String>,
+    /// `local`, `zoom`, or `google_meet` once a transcript exists.
+    pub transcript_source: Option<String>,
 }
 
 /// A saved echo/delete mark on a segment, keyed by `(source, start_ms)` so it
@@ -469,6 +477,45 @@ impl Db {
             )
             .map_err(|e| format!("migration to v9 failed: {e}"))?;
         }
+        if version < 10 {
+            // External calendar/meeting ids, named summary templates, and a
+            // place to remember the follow-up the user reviewed. `tasks.owner`
+            // is who agreed to do the item (the table predates the UI).
+            conn.execute_batch(
+                r#"
+                BEGIN;
+                ALTER TABLE tasks ADD COLUMN owner TEXT;
+                CREATE TABLE meeting_external(
+                    meeting_id         INTEGER PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+                    eventkit_id        TEXT,
+                    google_event_id    TEXT,
+                    zoom_meeting_id    TEXT,
+                    zoom_uuid          TEXT,
+                    meet_code          TEXT,
+                    transcript_source  TEXT,
+                    template_name      TEXT,
+                    attendees_json     TEXT,
+                    emails_json        TEXT
+                );
+                CREATE TABLE summary_templates(
+                    name TEXT PRIMARY KEY,
+                    body TEXT NOT NULL
+                );
+                CREATE TABLE follow_up_drafts(
+                    meeting_id     INTEGER PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+                    subject        TEXT NOT NULL,
+                    body           TEXT NOT NULL,
+                    doc_url        TEXT,
+                    gmail_draft_id TEXT,
+                    zoom_join_url  TEXT,
+                    updated_at     INTEGER NOT NULL
+                );
+                PRAGMA user_version = 10;
+                COMMIT;
+                "#,
+            )
+            .map_err(|e| format!("migration to v10 failed: {e}"))?;
+        }
         Ok(())
     }
 
@@ -558,6 +605,24 @@ impl Db {
                 s.mcp_token = Some(v);
             }
         }
+        if let Some(v) = get("vocabulary") {
+            s.vocabulary = v;
+        }
+        if let Some(v) = get("active_template") {
+            if !v.is_empty() {
+                s.active_template = Some(v);
+            }
+        }
+        if let Some(v) = get("google_client_id") {
+            if !v.is_empty() {
+                s.google_client_id = Some(v);
+            }
+        }
+        if let Some(v) = get("zoom_client_id") {
+            if !v.is_empty() {
+                s.zoom_client_id = Some(v);
+            }
+        }
         s
     }
 
@@ -610,6 +675,19 @@ impl Db {
         put("mcp_enabled", s.mcp_enabled.to_string())?;
         put("mcp_port", s.mcp_port.to_string())?;
         put("mcp_token", s.mcp_token.clone().unwrap_or_default())?;
+        put("vocabulary", s.vocabulary.clone())?;
+        put(
+            "active_template",
+            s.active_template.clone().unwrap_or_default(),
+        )?;
+        put(
+            "google_client_id",
+            s.google_client_id.clone().unwrap_or_default(),
+        )?;
+        put(
+            "zoom_client_id",
+            s.zoom_client_id.clone().unwrap_or_default(),
+        )?;
         Ok(())
     }
 
@@ -701,13 +779,57 @@ impl Db {
                     FROM segments s
                     WHERE s.meeting_id = m.id AND s.speaker IS NOT NULL),
                    (SELECT s.text FROM segments s WHERE s.meeting_id = m.id
-                     ORDER BY s.start_ms LIMIT 1)
+                     ORDER BY s.start_ms LIMIT 1),
+                   CASE
+                     WHEN ?1 IS NULL THEN NULL
+                     WHEN m.title LIKE ?1 THEN 'title'
+                     WHEN IFNULL(m.notes, '') LIKE ?1 THEN 'notes'
+                     WHEN EXISTS(SELECT 1 FROM summaries su
+                                  WHERE su.meeting_id = m.id AND su.content LIKE ?1)
+                       THEN 'summary'
+                     WHEN EXISTS(SELECT 1 FROM speaker_persona_links l
+                                  JOIN personas p ON p.id = l.persona_id
+                                  WHERE l.meeting_id = m.id AND l.confirmed = 1
+                                    AND p.display_name LIKE ?1)
+                       THEN 'persona'
+                     WHEN EXISTS(SELECT 1 FROM segments s
+                                  WHERE s.meeting_id = m.id AND s.text LIKE ?1)
+                       THEN 'transcript'
+                     ELSE NULL
+                   END,
+                   CASE
+                     WHEN ?1 IS NULL THEN NULL
+                     WHEN IFNULL(m.notes, '') LIKE ?1 THEN substr(m.notes, 1, 180)
+                     WHEN EXISTS(SELECT 1 FROM summaries su
+                                  WHERE su.meeting_id = m.id AND su.content LIKE ?1)
+                       THEN (SELECT substr(su.content, 1, 180) FROM summaries su
+                              WHERE su.meeting_id = m.id AND su.content LIKE ?1
+                              ORDER BY su.id DESC LIMIT 1)
+                     WHEN EXISTS(SELECT 1 FROM speaker_persona_links l
+                                  JOIN personas p ON p.id = l.persona_id
+                                  WHERE l.meeting_id = m.id AND l.confirmed = 1
+                                    AND p.display_name LIKE ?1)
+                       THEN (SELECT p.display_name FROM speaker_persona_links l
+                              JOIN personas p ON p.id = l.persona_id
+                              WHERE l.meeting_id = m.id AND l.confirmed = 1
+                                AND p.display_name LIKE ?1 LIMIT 1)
+                     ELSE (SELECT substr(s.text, 1, 180) FROM segments s
+                            WHERE s.meeting_id = m.id AND s.text LIKE ?1
+                            ORDER BY s.start_ms LIMIT 1)
+                   END
             FROM meetings m
             WHERE m.ended_at IS NOT NULL
               AND (?1 IS NULL
                OR m.title LIKE ?1
+               OR IFNULL(m.notes, '') LIKE ?1
                OR EXISTS(SELECT 1 FROM segments s
-                          WHERE s.meeting_id = m.id AND s.text LIKE ?1))
+                          WHERE s.meeting_id = m.id AND s.text LIKE ?1)
+               OR EXISTS(SELECT 1 FROM summaries su
+                          WHERE su.meeting_id = m.id AND su.content LIKE ?1)
+               OR EXISTS(SELECT 1 FROM speaker_persona_links l
+                          JOIN personas p ON p.id = l.persona_id
+                          WHERE l.meeting_id = m.id AND l.confirmed = 1
+                            AND p.display_name LIKE ?1))
             ORDER BY m.started_at DESC
         "#;
         let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
@@ -725,6 +847,8 @@ impl Db {
                     speaker_count: r.get(6)?,
                     preview: r.get(7)?,
                     has_audio: mic.is_some(),
+                    hit_field: r.get(8)?,
+                    hit_snippet: r.get(9)?,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -752,8 +876,15 @@ impl Db {
             WHERE m.ended_at IS NOT NULL
               AND (?1 IS NULL
                OR m.title LIKE ?1 ESCAPE '\'
+               OR IFNULL(m.notes, '') LIKE ?1 ESCAPE '\'
                OR EXISTS(SELECT 1 FROM segments s
-                          WHERE s.meeting_id = m.id AND s.text LIKE ?1 ESCAPE '\'))
+                          WHERE s.meeting_id = m.id AND s.text LIKE ?1 ESCAPE '\')
+               OR EXISTS(SELECT 1 FROM summaries su
+                          WHERE su.meeting_id = m.id AND su.content LIKE ?1 ESCAPE '\')
+               OR EXISTS(SELECT 1 FROM speaker_persona_links l
+                          JOIN personas p ON p.id = l.persona_id
+                          WHERE l.meeting_id = m.id AND l.confirmed = 1
+                            AND p.display_name LIKE ?1 ESCAPE '\'))
               AND (?2 IS NULL OR m.customer_id = ?2)
               AND (?3 IS NULL OR m.started_at >= ?3)
               AND (?4 IS NULL OR m.started_at <= ?4)
@@ -938,6 +1069,16 @@ impl Db {
                 .map_err(|e| e.to_string())?
         };
 
+        let (template_name, transcript_source) = conn
+            .query_row(
+                "SELECT template_name, transcript_source FROM meeting_external WHERE meeting_id = ?1",
+                params![id],
+                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or((None, None));
+
         // Drop the lock before calling count_speaker_identities to avoid deadlock.
         drop(conn);
 
@@ -961,6 +1102,8 @@ impl Db {
             customer_id,
             hidden_segment_count,
             asr_model,
+            template_name,
+            transcript_source,
         })
     }
 
@@ -2123,6 +2266,8 @@ impl Db {
                     speaker_count: r.get(6)?,
                     preview: r.get(7)?,
                     has_audio: mic.is_some(),
+                    hit_field: None,
+                    hit_snippet: None,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -2715,6 +2860,437 @@ fn prune_redundant(
     Ok(())
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskRow {
+    pub id: i64,
+    pub customer_id: Option<i64>,
+    pub source_meeting_id: Option<i64>,
+    pub source_start_ms: Option<i64>,
+    pub title: String,
+    pub description: Option<String>,
+    pub status: String,
+    pub priority: String,
+    pub due_at_ms: Option<i64>,
+    pub origin: String,
+    pub snippet: Option<String>,
+    pub owner: Option<String>,
+}
+
+impl TaskRow {
+    pub fn owner_label(&self) -> String {
+        self.owner
+            .clone()
+            .filter(|o| !o.trim().is_empty())
+            .unwrap_or_else(|| "Me".into())
+    }
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowUpDraftRow {
+    pub subject: String,
+    pub body: String,
+    pub doc_url: Option<String>,
+    pub gmail_draft_id: Option<String>,
+    pub zoom_join_url: Option<String>,
+}
+
+impl Db {
+    pub fn upsert_external(
+        &self,
+        meeting_id: i64,
+        link: &crate::calendar::ExternalLink,
+        transcript_source: Option<&str>,
+        template_name: Option<&str>,
+    ) -> Result<(), String> {
+        let attendees = serde_json::to_string(&link.attendees).unwrap_or_else(|_| "[]".into());
+        let emails = serde_json::to_string(&link.attendee_emails).unwrap_or_else(|_| "[]".into());
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO meeting_external(
+                meeting_id, eventkit_id, google_event_id, zoom_meeting_id, zoom_uuid,
+                meet_code, transcript_source, template_name, attendees_json, emails_json)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+             ON CONFLICT(meeting_id) DO UPDATE SET
+                eventkit_id = COALESCE(excluded.eventkit_id, meeting_external.eventkit_id),
+                google_event_id = COALESCE(excluded.google_event_id, meeting_external.google_event_id),
+                zoom_meeting_id = COALESCE(excluded.zoom_meeting_id, meeting_external.zoom_meeting_id),
+                zoom_uuid = COALESCE(excluded.zoom_uuid, meeting_external.zoom_uuid),
+                meet_code = COALESCE(excluded.meet_code, meeting_external.meet_code),
+                transcript_source = COALESCE(excluded.transcript_source, meeting_external.transcript_source),
+                template_name = COALESCE(excluded.template_name, meeting_external.template_name),
+                attendees_json = CASE WHEN excluded.attendees_json = '[]' THEN meeting_external.attendees_json ELSE excluded.attendees_json END,
+                emails_json = CASE WHEN excluded.emails_json = '[]' THEN meeting_external.emails_json ELSE excluded.emails_json END",
+            params![
+                meeting_id,
+                link.eventkit_id,
+                link.google_event_id,
+                link.zoom_meeting_id,
+                link.zoom_uuid,
+                link.meet_code,
+                transcript_source,
+                template_name,
+                attendees,
+                emails
+            ],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn set_transcript_source(&self, meeting_id: i64, source: &str) -> Result<(), String> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO meeting_external(meeting_id, transcript_source) VALUES(?1, ?2)
+             ON CONFLICT(meeting_id) DO UPDATE SET transcript_source = excluded.transcript_source",
+                params![meeting_id, source],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn set_meeting_template(&self, meeting_id: i64, name: Option<&str>) -> Result<(), String> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO meeting_external(meeting_id, template_name) VALUES(?1, ?2)
+             ON CONFLICT(meeting_id) DO UPDATE SET template_name = excluded.template_name",
+                params![meeting_id, name],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn meeting_external(
+        &self,
+        meeting_id: i64,
+    ) -> Result<crate::calendar::ExternalLink, String> {
+        let conn = self.conn.lock().unwrap();
+        let row = conn
+            .query_row(
+                "SELECT eventkit_id, google_event_id, zoom_meeting_id, zoom_uuid, meet_code, attendees_json, emails_json
+                 FROM meeting_external WHERE meeting_id = ?1",
+                params![meeting_id],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                        r.get::<_, Option<String>>(6)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some((eventkit, google, zoom, uuid, meet, attendees, emails)) = row else {
+            return Ok(crate::calendar::ExternalLink::default());
+        };
+        Ok(crate::calendar::ExternalLink {
+            eventkit_id: eventkit,
+            google_event_id: google,
+            zoom_meeting_id: zoom,
+            zoom_uuid: uuid,
+            meet_code: meet,
+            attendees: serde_json::from_str(attendees.as_deref().unwrap_or("[]"))
+                .unwrap_or_default(),
+            attendee_emails: serde_json::from_str(emails.as_deref().unwrap_or("[]"))
+                .unwrap_or_default(),
+            ..crate::calendar::ExternalLink::default()
+        })
+    }
+
+    pub fn attendee_names(&self, meeting_id: i64) -> Result<Vec<String>, String> {
+        Ok(self.meeting_external(meeting_id)?.attendees)
+    }
+
+    pub fn insert_imported_meeting(&self, title: &str, started_at_ms: i64) -> Result<i64, String> {
+        let session = format!("import-{}", uuid_ish());
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO meetings(session_id, title, started_at, ended_at) VALUES(?1, ?2, ?3, ?3)",
+            params![session, title, started_at_ms],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn list_tasks_for_meeting(&self, meeting_id: i64) -> Result<Vec<TaskRow>, String> {
+        self.task_query(
+            "SELECT id, customer_id, source_meeting_id, source_start_ms, title, description, status, priority, due_at, origin, snippet, owner
+             FROM tasks WHERE source_meeting_id = ?1
+             ORDER BY CASE status WHEN 'suggested' THEN 0 WHEN 'open' THEN 1 ELSE 2 END, id",
+            meeting_id,
+        )
+    }
+
+    pub fn list_tasks_for_customer(&self, customer_id: i64) -> Result<Vec<TaskRow>, String> {
+        self.task_query(
+            "SELECT t.id, t.customer_id, t.source_meeting_id, t.source_start_ms, t.title, t.description, t.status, t.priority, t.due_at, t.origin, t.snippet, t.owner
+             FROM tasks t
+             WHERE t.customer_id = ?1
+                OR t.source_meeting_id IN (SELECT id FROM meetings WHERE customer_id = ?1)
+             ORDER BY CASE t.status WHEN 'suggested' THEN 0 WHEN 'open' THEN 1 ELSE 2 END, t.id",
+            customer_id,
+        )
+    }
+
+    fn task_query(&self, sql: &str, id: i64) -> Result<Vec<TaskRow>, String> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![id], |r| {
+                Ok(TaskRow {
+                    id: r.get(0)?,
+                    customer_id: r.get(1)?,
+                    source_meeting_id: r.get(2)?,
+                    source_start_ms: r.get(3)?,
+                    title: r.get(4)?,
+                    description: r.get(5)?,
+                    status: r.get(6)?,
+                    priority: r.get(7)?,
+                    due_at_ms: r.get(8)?,
+                    origin: r.get(9)?,
+                    snippet: r.get(10)?,
+                    owner: r.get(11)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn replace_suggested_tasks(
+        &self,
+        meeting_id: i64,
+        customer_id: Option<i64>,
+        drafts: &[crate::assistant::TaskDraft],
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM tasks WHERE source_meeting_id = ?1 AND origin = 'ai' AND status = 'suggested'",
+            params![meeting_id],
+        )
+        .map_err(|e| e.to_string())?;
+        let now = chrono::Utc::now().timestamp_millis();
+        for draft in drafts {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM tasks WHERE source_meeting_id = ?1 AND title = ?2",
+                    params![meeting_id, draft.title],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if exists > 0 {
+                continue;
+            }
+            conn.execute(
+                "INSERT INTO tasks(customer_id, source_meeting_id, source_start_ms, snippet, title, description, status, priority, due_at, origin, created_at, owner)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, 'suggested', 'normal', ?7, 'ai', ?8, ?9)",
+                params![
+                    customer_id,
+                    meeting_id,
+                    draft.start_ms,
+                    draft.quote,
+                    draft.title,
+                    draft.owner,
+                    draft.due_ms,
+                    now,
+                    draft.owner
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn set_task_status(&self, task_id: i64, status: &str) -> Result<(), String> {
+        let now = chrono::Utc::now().timestamp_millis();
+        let completed = if status == "done" { Some(now) } else { None };
+        let conn = self.conn.lock().unwrap();
+        if status == "open" {
+            conn.execute(
+                "UPDATE tasks SET status = 'open',
+                    customer_id = COALESCE(customer_id, (SELECT customer_id FROM meetings WHERE id = tasks.source_meeting_id))
+                 WHERE id = ?1",
+                params![task_id],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+        } else {
+            conn.execute(
+                "UPDATE tasks SET status = ?2, completed_at = ?3 WHERE id = ?1",
+                params![task_id, status, completed],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+        }
+    }
+
+    pub fn upsert_summary_template(&self, name: &str, body: &str) -> Result<(), String> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO summary_templates(name, body) VALUES(?1, ?2)
+             ON CONFLICT(name) DO UPDATE SET body = excluded.body",
+                params![name.trim(), body],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn delete_summary_template(&self, name: &str) -> Result<(), String> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "DELETE FROM summary_templates WHERE name = ?1",
+                params![name],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn summary_template_body(&self, name: &str) -> Result<Option<String>, String> {
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT body FROM summary_templates WHERE name = ?1",
+                params![name],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn list_custom_templates(&self) -> Result<Vec<(String, String)>, String> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT name, body FROM summary_templates ORDER BY name")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn save_follow_up(
+        &self,
+        meeting_id: i64,
+        subject: &str,
+        body: &str,
+        doc_url: Option<&str>,
+        gmail_draft_id: Option<&str>,
+        zoom_join_url: Option<&str>,
+    ) -> Result<(), String> {
+        let now = chrono::Utc::now().timestamp_millis();
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO follow_up_drafts(meeting_id, subject, body, doc_url, gmail_draft_id, zoom_join_url, updated_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(meeting_id) DO UPDATE SET
+                subject = excluded.subject, body = excluded.body,
+                doc_url = COALESCE(excluded.doc_url, follow_up_drafts.doc_url),
+                gmail_draft_id = COALESCE(excluded.gmail_draft_id, follow_up_drafts.gmail_draft_id),
+                zoom_join_url = COALESCE(excluded.zoom_join_url, follow_up_drafts.zoom_join_url),
+                updated_at = excluded.updated_at",
+            params![meeting_id, subject, body, doc_url, gmail_draft_id, zoom_join_url, now],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn follow_up(&self, meeting_id: i64) -> Result<Option<FollowUpDraftRow>, String> {
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT subject, body, doc_url, gmail_draft_id, zoom_join_url FROM follow_up_drafts WHERE meeting_id = ?1",
+                params![meeting_id],
+                |r| {
+                    Ok(FollowUpDraftRow {
+                        subject: r.get(0)?,
+                        body: r.get(1)?,
+                        doc_url: r.get(2)?,
+                        gmail_draft_id: r.get(3)?,
+                        zoom_join_url: r.get(4)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn latest_summary(&self, meeting_id: i64) -> Result<Option<String>, String> {
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT content FROM summaries WHERE meeting_id = ?1 ORDER BY id DESC LIMIT 1",
+                params![meeting_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn customer_brief_bits(
+        &self,
+        customer_id: i64,
+    ) -> Result<(String, String, String, String), String> {
+        let conn = self.conn.lock().unwrap();
+        let name: String = conn
+            .query_row(
+                "SELECT name FROM customers WHERE id = ?1",
+                params![customer_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "customer not found".to_string())?;
+        let rollup: String = conn
+            .query_row(
+                "SELECT content FROM customer_summaries WHERE customer_id = ?1 ORDER BY id DESC LIMIT 1",
+                params![customer_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        let last: String = conn
+            .query_row(
+                "SELECT su.content FROM summaries su
+                 JOIN meetings m ON m.id = su.meeting_id
+                 WHERE m.customer_id = ?1
+                 ORDER BY m.started_at DESC, su.id DESC LIMIT 1",
+                params![customer_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        drop(conn);
+        let tasks = self.list_tasks_for_customer(customer_id)?;
+        let task_text = tasks
+            .iter()
+            .filter(|t| t.status != "done")
+            .map(|t| format!("- {} ({})", t.title, t.owner_label()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        Ok((name, rollup, last, task_text))
+    }
+}
+
+fn uuid_ish() -> String {
+    let n = chrono::Utc::now().timestamp_millis();
+    format!("{n}-{}", std::process::id())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2746,7 +3322,7 @@ mod tests {
         let v: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 9);
+        assert_eq!(v, 10);
         let has_k: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('meetings') WHERE name = 'diarize_num_speakers'",

@@ -5,8 +5,8 @@
 
 ### First launch (important)
 
-LilNotes is not yet notarized by Apple, so macOS will refuse to open
-it with a "damaged" or "cannot be opened" warning. Two ways past it:
+A notarized build opens normally. If macOS says the app is damaged, this
+build was not notarized yet. Two ways past it:
 
 - Run this once in Terminal, then launch normally:
 

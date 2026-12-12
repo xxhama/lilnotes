@@ -84,6 +84,18 @@ pub struct AppSettings {
     /// persisted so client configs survive restarts; regenerable from
     /// Settings. None until the server has been enabled once.
     pub mcp_token: Option<String>,
+    /// Comma- or newline-separated names and product terms fed to Whisper
+    /// as the initial prompt, so they are less often misheard.
+    pub vocabulary: String,
+    /// Name of the summary template used when a meeting has not picked one.
+    /// None means General.
+    pub active_template: Option<String>,
+    /// OAuth client id for the Google account. The secret is not required
+    /// (desktop PKCE). None until the user pastes one.
+    pub google_client_id: Option<String>,
+    /// OAuth client id for the Zoom account. The client secret is in the
+    /// Keychain, not in this struct.
+    pub zoom_client_id: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -106,6 +118,10 @@ impl Default for AppSettings {
             mcp_enabled: false,
             mcp_port: crate::mcp::DEFAULT_MCP_PORT,
             mcp_token: None,
+            vocabulary: String::new(),
+            active_template: None,
+            google_client_id: None,
+            zoom_client_id: None,
         }
     }
 }

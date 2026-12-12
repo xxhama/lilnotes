@@ -4,7 +4,7 @@
  * meeting detail page. This is the default landing route.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Mic, Search, Trash2, Users } from "lucide-react";
+import { Calendar, Loader2, Mic, Search, Trash2, Users } from "lucide-react";
 
 import {
   AlertDialog,
@@ -19,7 +19,14 @@ import {
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { deleteMeeting, listMeetings, type MeetingSummary } from "@/lib/ipc";
+import {
+  deleteMeeting,
+  importCloudMeeting,
+  listMeetings,
+  listUpcoming,
+  type ExternalLink,
+  type MeetingSummary,
+} from "@/lib/ipc";
 import type { Route } from "@/App";
 
 interface Props {
@@ -51,6 +58,9 @@ export default function HomeView({ onNavigate }: Props) {
   /** Meeting pending deletion confirmation (null = dialog closed). */
   const [pendingDelete, setPendingDelete] = useState<MeetingSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [upcoming, setUpcoming] = useState<ExternalLink[]>([]);
+  const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [importing, setImporting] = useState<string | null>(null);
 
   const refresh = useCallback((query: string) => {
     listMeetings(query || undefined)
@@ -62,6 +72,33 @@ export default function HomeView({ onNavigate }: Props) {
     const t = setTimeout(() => refresh(search), search ? 200 : 0);
     return () => clearTimeout(t);
   }, [search, refresh]);
+
+  useEffect(() => {
+    listUpcoming()
+      .then((events) => {
+        setUpcoming(events);
+        setCalendarError(null);
+      })
+      .catch((e) => setCalendarError(String(e)));
+  }, []);
+
+  const recordUpcoming = (link: ExternalLink) => {
+    onNavigate({ name: "recording", link });
+  };
+
+  const importUpcoming = async (link: ExternalLink) => {
+    const key = link.zoomMeetingId ?? link.meetCode ?? link.title ?? "event";
+    setImporting(key);
+    setCalendarError(null);
+    try {
+      const id = await importCloudMeeting(link);
+      onNavigate({ name: "meeting", meetingId: String(id) });
+    } catch (e) {
+      setCalendarError(String(e));
+    } finally {
+      setImporting(null);
+    }
+  };
 
   const confirmDelete = useCallback(async () => {
     if (!pendingDelete) return;
@@ -79,7 +116,7 @@ export default function HomeView({ onNavigate }: Props) {
     return <div className="p-8" />; // loading flash guard
   }
 
-  if (meetings.length === 0 && !search) {
+  if (meetings.length === 0 && !search && upcoming.length === 0) {
     return (
       <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-6 p-8 text-center">
         <div className="flex size-14 items-center justify-center rounded-2xl bg-secondary">
@@ -112,10 +149,56 @@ export default function HomeView({ onNavigate }: Props) {
         <Input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search titles and transcripts…"
+          placeholder="Search titles, notes, summaries, transcripts, personas…"
           className="h-9 w-full rounded-lg bg-card pr-3 pl-9 text-sm"
         />
       </div>
+
+      {calendarError && <p className="text-sm text-destructive">{calendarError}</p>}
+
+      {upcoming.length > 0 && (
+        <div className="space-y-2">
+          <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <Calendar className="size-3.5" /> Coming up
+          </h2>
+          <div className="divide-y rounded-xl border bg-card">
+            {upcoming.map((event) => {
+              const key =
+                event.eventkitId ??
+                event.googleEventId ??
+                event.zoomMeetingId ??
+                `${event.title}-${event.startMs}`;
+              const canImport = Boolean(event.zoomMeetingId || event.meetCode);
+              return (
+                <div key={key} className="flex items-center gap-3 p-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">{event.title ?? "Meeting"}</div>
+                    <div className="truncate text-xs text-muted-foreground">
+                      {fmtDate(event.startMs)}
+                      {event.attendees.length > 0 && ` · ${event.attendees.join(", ")}`}
+                    </div>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={() => recordUpcoming(event)}>
+                    <Mic /> Record
+                  </Button>
+                  {canImport && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={importing !== null}
+                      onClick={() => importUpcoming(event)}
+                    >
+                      {importing === (event.zoomMeetingId ?? event.meetCode ?? event.title)
+                        ? "Importing…"
+                        : "Import transcript"}
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {meetings.length === 0 ? (
         <p className="py-8 text-center text-sm text-muted-foreground">
@@ -142,8 +225,13 @@ export default function HomeView({ onNavigate }: Props) {
                   )}
                   {m.segmentCount === 0 && <span className="text-amber-600">not transcribed</span>}
                 </div>
-                {m.preview && (
-                  <p className="truncate text-xs text-muted-foreground/70">{m.preview}</p>
+                {(m.hitSnippet || m.preview) && (
+                  <p className="truncate text-xs text-muted-foreground/70">
+                    {m.hitField && (
+                      <span className="font-medium text-foreground/70">{m.hitField}: </span>
+                    )}
+                    {m.hitSnippet ?? m.preview}
+                  </p>
                 )}
               </div>
               <Button

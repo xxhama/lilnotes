@@ -37,8 +37,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+
+import AskPanel from "@/components/AskPanel";
 import AudioPlayer from "@/components/AudioPlayer";
+import FollowUpDialog from "@/components/FollowUpDialog";
 import NotesEditor from "@/components/NotesEditor";
+import TaskList from "@/components/TaskList";
 import TranscriptToolbar from "@/components/TranscriptToolbar";
 import PickerCombobox from "@/components/PickerCombobox";
 import SummaryPanel from "@/components/SummaryPanel";
@@ -50,6 +55,8 @@ import {
   createPersona,
   deleteMeeting,
   deleteSegment,
+  exportMeetingMarkdown,
+  importCloudTranscript,
   diarizeMeeting,
   getMeeting,
   listCustomers,
@@ -154,7 +161,9 @@ export default function MeetingDetailView({
   const [customers, setCustomers] = useState<CustomerSummary[]>([]);
   const [assigning, setAssigning] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [tab, setTab] = useState<"review" | "transcript">("review");
+  const [tab, setTab] = useState<"review" | "transcript" | "tasks" | "ask">("review");
+  const [followUpOpen, setFollowUpOpen] = useState(false);
+  const [confirmImport, setConfirmImport] = useState(false);
   /** When true, the transcript tab shows echo-marked + soft-deleted segments
    * (fetched via `listHiddenSegments`) with Unmark/Restore actions. */
   const [showHidden, setShowHidden] = useState(false);
@@ -676,6 +685,41 @@ export default function MeetingDetailView({
     }
   }, [id, onNavigate]);
 
+  const seekTo = useCallback((ms: number) => {
+    setSeek((prev) => ({ ms, n: (prev?.n ?? 0) + 1 }));
+  }, []);
+
+  const exportMarkdown = useCallback(async () => {
+    const path = await saveDialog({
+      defaultPath: "meeting.md",
+      filters: [{ name: "Markdown", extensions: ["md"] }],
+    });
+    if (!path) return;
+    try {
+      await exportMeetingMarkdown(id, path);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [id]);
+
+  const importCloud = useCallback(
+    async (replace: boolean) => {
+      try {
+        await importCloudTranscript(id, replace);
+        setConfirmImport(false);
+        reload();
+      } catch (e) {
+        const message = String(e);
+        if (!replace && message.includes("already has a transcript")) {
+          setConfirmImport(true);
+          return;
+        }
+        setError(message);
+      }
+    },
+    [id, reload],
+  );
+
   if (!meeting || meeting.id !== id) {
     return (
       <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
@@ -745,6 +789,21 @@ export default function MeetingDetailView({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setFollowUpOpen(true)}>Follow up</DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  void exportMarkdown();
+                }}
+              >
+                Export Markdown
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  void importCloud(false);
+                }}
+              >
+                Import cloud transcript
+              </DropdownMenuItem>
               <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDeleteOpen(true)}>
                 <Trash2 /> Delete meeting
               </DropdownMenuItem>
@@ -802,6 +861,11 @@ export default function MeetingDetailView({
           )}
           {!hasAudio && (
             <span className="rounded-full bg-secondary px-2 py-0.5">audio deleted</span>
+          )}
+          {meeting.transcriptSource && meeting.transcriptSource !== "local" && (
+            <span className="rounded-full bg-secondary px-2 py-0.5">
+              {meeting.transcriptSource === "zoom" ? "Zoom transcript" : "Meet transcript"}
+            </span>
           )}
         </div>
 
@@ -871,18 +935,25 @@ export default function MeetingDetailView({
 
       {/* Tabs */}
       <div className="flex gap-1 border-b px-6 pt-2 pb-2">
-        {(["review", "transcript"] as const).map((t) => (
+        {(
+          [
+            ["review", "Review"],
+            ["transcript", "Transcript"],
+            ["tasks", "Tasks"],
+            ["ask", "Ask"],
+          ] as const
+        ).map(([t, label]) => (
           <button
             key={t}
             onClick={() => setTab(t)}
             className={
-              "rounded-md px-3 py-1 text-sm capitalize transition-colors " +
+              "rounded-md px-3 py-1 text-sm transition-colors " +
               (tab === t
                 ? "bg-secondary font-medium text-secondary-foreground"
                 : "text-muted-foreground hover:bg-accent/50 hover:text-foreground")
             }
           >
-            {t}
+            {label}
           </button>
         ))}
       </div>
@@ -894,7 +965,7 @@ export default function MeetingDetailView({
         <div className={"absolute inset-0 flex " + (tab === "review" ? "" : "hidden")}>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div className="flex items-center justify-between border-b px-4 h-11">
-              <span className="text-xs font-medium text-muted-foreground">Notes</span>
+              <span className="text-xs font-medium text-foreground">Your notes</span>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span
@@ -944,6 +1015,7 @@ export default function MeetingDetailView({
             <SummaryPanel
               meetingId={id}
               hasTranscript={hasTranscript}
+              templateName={meeting.templateName}
               onTitleGenerated={(title) => {
                 // The backend already persisted the AI title; just reflect it in
                 // local state so the <h1> updates without a full reload. Skip if
@@ -1015,6 +1087,18 @@ export default function MeetingDetailView({
                 : "No transcript — the audio was deleted before transcription."}
             </div>
           )}
+        </div>
+
+        <div className={"absolute inset-0 overflow-y-auto " + (tab === "tasks" ? "" : "hidden")}>
+          <TaskList meetingId={id} onSeek={seekTo} />
+        </div>
+        <div className={"absolute inset-0 overflow-y-auto " + (tab === "ask" ? "" : "hidden")}>
+          <AskPanel
+            meetingId={id}
+            onCite={(_meetingId, startMs) => {
+              if (startMs != null) seekTo(startMs);
+            }}
+          />
         </div>
       </div>
 
@@ -1095,6 +1179,31 @@ export default function MeetingDetailView({
             >
               {busy === "transcribing" ? <Loader2 className="animate-spin" /> : <FileText />}
               Re-transcribe
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <FollowUpDialog meetingId={id} open={followUpOpen} onOpenChange={setFollowUpOpen} />
+
+      <AlertDialog open={confirmImport} onOpenChange={setConfirmImport}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Replace the local transcript?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This meeting already has a transcript from this Mac. Importing keeps the cloud
+              transcript instead, and the local one is not kept.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep local</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                void importCloud(true);
+              }}
+            >
+              Use cloud transcript
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

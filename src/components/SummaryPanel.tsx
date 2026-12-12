@@ -18,9 +18,12 @@ import {
   listNativeModels,
   listOllamaModels,
   listSummaries,
+  listSummaryTemplates,
   ollamaStatus,
   onSummaryToken,
+  setMeetingTemplate,
   summarizeMeeting,
+  type TemplateInfo,
   type AppSettings,
   type NativeLlmModelInfo,
   type OllamaModels,
@@ -31,6 +34,8 @@ import { useTauriEvent } from "@/lib/useTauriEvent";
 interface Props {
   meetingId: number;
   hasTranscript: boolean;
+  /** Template saved on this meeting. Null uses the settings default. */
+  templateName?: string | null;
   /** Called with a short AI-generated title when summarization produces one
    * (only when the meeting still had the default placeholder title). */
   onTitleGenerated?: (title: string) => void;
@@ -78,7 +83,12 @@ export function Markdown({ text, className = "text-sm" }: { text: string; classN
  * saved summary, generates new ones token-by-token. Dispatches to the
  * built-in (llama.cpp) or Ollama backend based on settings.
  */
-export default function SummaryPanel({ meetingId, hasTranscript, onTitleGenerated }: Props) {
+export default function SummaryPanel({
+  meetingId,
+  hasTranscript,
+  templateName,
+  onTitleGenerated,
+}: Props) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [nativeModels, setNativeModels] = useState<NativeLlmModelInfo[]>([]);
   const [ollamaReachable, setOllamaReachable] = useState<boolean | null>(null);
@@ -94,6 +104,8 @@ export default function SummaryPanel({ meetingId, hasTranscript, onTitleGenerate
   const scrollRef = useRef<HTMLDivElement>(null);
   // Bumped per generate() to remount ThinkingDisplay fresh.
   const [generationKey, setGenerationKey] = useState(0);
+  const [templates, setTemplates] = useState<TemplateInfo[]>([]);
+  const [template, setTemplate] = useState<string>(templateName ?? "General");
 
   const refresh = useCallback(async () => {
     const s = await getSettings().catch(() => null);
@@ -116,7 +128,10 @@ export default function SummaryPanel({ meetingId, hasTranscript, onTitleGenerate
     }
     const rows = await listSummaries(meetingId).catch(() => []);
     setSaved(rows[0] ?? null);
-  }, [meetingId]);
+    const listed = await listSummaryTemplates().catch(() => []);
+    setTemplates(listed);
+    setTemplate(templateName || s?.activeTemplate || "General");
+  }, [meetingId, templateName]);
 
   useEffect(() => {
     refresh();
@@ -232,6 +247,27 @@ export default function SummaryPanel({ meetingId, hasTranscript, onTitleGenerate
       <div className="flex items-center justify-between border-b px-4 h-11">
         <span className="text-xs font-medium text-muted-foreground">Summary</span>
         <div className="flex items-center gap-2">
+          {templates.length > 0 && (
+            <Select
+              value={template}
+              onValueChange={(v) => {
+                setTemplate(v);
+                setMeetingTemplate(meetingId, v).catch((e) => setError(String(e)));
+              }}
+              disabled={busy}
+            >
+              <SelectTrigger size="sm" className="max-w-32 bg-card text-xs">
+                <SelectValue placeholder="Template" />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                {templates.map((t) => (
+                  <SelectItem key={t.name} value={t.name}>
+                    {t.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           {hasModels && (
             <Select value={model ?? undefined} onValueChange={(v) => setModel(v)} disabled={busy}>
               <SelectTrigger size="sm" className="max-w-40 bg-card text-xs">
@@ -282,7 +318,10 @@ export default function SummaryPanel({ meetingId, hasTranscript, onTitleGenerate
 
           {showText ? (
             <>
-              <Markdown text={showText} />
+              <p className="pb-2 text-[11px] text-muted-foreground">
+                Generated from the transcript and your notes. Regenerating rewrites only this side.
+              </p>
+              <Markdown text={showText} className="text-sm text-muted-foreground" />
               {streaming !== null && (
                 <Loader2 className="mt-2 size-3.5 animate-spin text-muted-foreground" />
               )}

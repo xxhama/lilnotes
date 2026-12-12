@@ -107,6 +107,27 @@ pub struct RecordingStatus {
 /// Insert the meeting row the moment capture starts so notes taken during
 /// the live recording can be saved against it. Title is stamped at start
 /// time (more accurate than stop time for a meeting's "when").
+fn attach_recording_link(
+    db: &LazyDb,
+    meeting_id: i64,
+    started_ms: i64,
+    link: Option<crate::calendar::ExternalLink>,
+) {
+    let settings = db.get_settings();
+    let link = link.or_else(|| {
+        crate::calendar::event_near(started_ms, &settings)
+            .ok()
+            .flatten()
+    });
+    let Some(link) = link else {
+        return;
+    };
+    if let Some(title) = link.title.as_deref().filter(|t| !t.trim().is_empty()) {
+        let _ = db.update_title(meeting_id, title);
+    }
+    let _ = db.upsert_external(meeting_id, &link, Some("local"), None);
+}
+
 fn create_meeting_at_start(
     db: &State<'_, Arc<LazyDb>>,
     started: &StartedRecording,
@@ -210,6 +231,7 @@ pub async fn start_recording(
     asr_session: State<'_, AsrSession>,
     db: State<'_, Arc<LazyDb>>,
     voiceprint: State<'_, Arc<VoiceprintEngine>>,
+    link: Option<crate::calendar::ExternalLink>,
 ) -> Result<StartRecordingResponse, String> {
     let cfg = db.get_settings();
     let dir = session_dir(&app, &cfg)?;
@@ -265,9 +287,11 @@ pub async fn start_recording(
                     rx,
                     started.session_id.clone(),
                     live_vp,
+                    crate::assistant::vocabulary_prompt(&cfg.vocabulary),
                 );
                 *asr_session.0.lock().unwrap() = Some(handle);
                 let meeting_id = create_meeting_at_start(&db, &started)?;
+                attach_recording_link(&db, meeting_id, started.started_at_ms as i64, link.clone());
                 return Ok(StartRecordingResponse {
                     started,
                     meeting_id,
@@ -287,6 +311,7 @@ pub async fn start_recording(
         cfg.aec_aggressiveness,
     )?;
     let meeting_id = create_meeting_at_start(&db, &started)?;
+    attach_recording_link(&db, meeting_id, started.started_at_ms as i64, link);
     Ok(StartRecordingResponse {
         started,
         meeting_id,
@@ -410,6 +435,7 @@ pub async fn transcribe_meeting(
             format!("meeting-{meeting_id}"),
             &mic,
             &system,
+            &crate::assistant::vocabulary_prompt(&cfg.vocabulary),
         )?;
         // A meeting that was already diarized keeps its speaker labels (the
         // key for renames/personas/voiceprints): treat the previous system
@@ -687,6 +713,7 @@ fn retranscribe_and_rediarize(
         format!("meeting-{meeting_id}"),
         mic_path,
         system_wav,
+        &crate::assistant::vocabulary_prompt(&db.get_settings().vocabulary),
     )?;
     // Preserve echo/delete marks across the re-transcribe.
     let marks = db.snapshot_marks(meeting_id)?;
@@ -1714,12 +1741,14 @@ pub async fn summarize_meeting(
 
     let settings = db.get_settings();
 
-    let template = settings
-        .summary_template
-        .clone()
-        .unwrap_or_else(|| summary::DEFAULT_TEMPLATE.to_string());
+    let template = crate::assistant_cmd::template_for(
+        db.inner().as_ref(),
+        meeting.template_name.as_deref(),
+        &settings,
+    );
     let transcript = summary::transcript_text(&meeting.segments, &meeting.renames);
-    let prompt = summary::build_prompt(&template, &meeting.title, &transcript);
+    let notes = meeting.notes.clone().unwrap_or_default();
+    let prompt = summary::build_prompt(&template, &meeting.title, &transcript, &notes);
 
     let app_for_tokens = app.clone();
     let app_for_title = app.clone();
@@ -1749,6 +1778,9 @@ pub async fn summarize_meeting(
     // ask the model for a short title derived from the summary we just
     // generated and persist it. Non-fatal — a failure or empty result
     // leaves the existing title untouched and the summary still succeeds.
+    let app_for_tasks = app_for_title.clone();
+    let settings_for_tasks = settings_for_title.clone();
+    let model_for_tasks = model.clone();
     let generated_title = if meeting.title.starts_with(DEFAULT_TITLE_PREFIX) {
         generate_meeting_title(app_for_title, settings_for_title, &content, model)
             .await
@@ -1759,6 +1791,23 @@ pub async fn summarize_meeting(
     };
     if let Some(t) = &generated_title {
         let _ = db.update_title(meeting_id, t);
+    }
+
+    // Suggested tasks are a second, best-effort pass. A failure here does not
+    // undo the summary the user is already looking at.
+    let task_prompt = crate::assistant::task_prompt(&transcript);
+    if let Ok((raw, _)) = dispatch_summary(
+        app_for_tasks,
+        settings_for_tasks,
+        task_prompt,
+        model_for_tasks,
+        Box::new(|_, _| {}),
+    )
+    .await
+    {
+        if let Ok(drafts) = crate::assistant::parse_tasks(&raw) {
+            let _ = db.replace_suggested_tasks(meeting_id, meeting.customer_id, &drafts);
+        }
     }
 
     Ok(SummaryResult {
@@ -1826,7 +1875,7 @@ fn clean_title(raw: &str) -> Option<String> {
 /// returns `(content, model_id)`. The caller owns event emission (closes over
 /// the right event name + entity id).
 #[allow(clippy::type_complexity)]
-async fn dispatch_summary(
+pub(crate) async fn dispatch_summary(
     app: AppHandle,
     settings: AppSettings,
     prompt: String,

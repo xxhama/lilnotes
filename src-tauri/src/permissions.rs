@@ -58,6 +58,7 @@ pub fn open_privacy_settings(section: &str) -> Result<(), String> {
     let anchor = match section {
         "microphone" => "Privacy_Microphone",
         "systemAudio" => "Privacy_AudioCapture",
+        "calendars" => "Privacy_Calendars",
         _ => return Err(format!("unknown settings section: {section}")),
     };
     let url = format!("x-apple.systempreferences:com.apple.preference.security?{anchor}");

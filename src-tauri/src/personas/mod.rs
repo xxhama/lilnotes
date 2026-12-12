@@ -171,6 +171,9 @@ pub struct SpeakerCandidates {
     pub customer_name: Option<String>,
     /// Personas confirmed in that customer's meetings (empty when unassigned).
     pub customer_roster: Vec<crate::db::CustomerRosterEntry>,
+    /// Display names from the calendar invite. Unconfirmed: matching a
+    /// persona by name does not enroll a voiceprint.
+    pub attendees: Vec<String>,
 }
 
 /// Rank every persona against each label's embedding, keeping only those
@@ -219,10 +222,12 @@ pub fn speaker_candidates(
         Some((id, name)) => (Some(name), db.customer_roster(id)?),
         None => (None, Vec::new()),
     };
+    let attendees = db.attendee_names(meeting_id).unwrap_or_default();
     Ok(SpeakerCandidates {
         voice_matches,
         customer_name,
         customer_roster,
+        attendees,
     })
 }
 

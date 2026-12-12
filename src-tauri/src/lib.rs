@@ -16,8 +16,12 @@
 //! - `summary`     — summarization: built-in llama.cpp + Ollama (M6)
 
 mod asr;
+mod assistant;
+mod assistant_cmd;
 pub mod audio; // pub so the offline AEC example (separate crate) can reach it
+mod calendar;
 mod commands;
+mod connect;
 mod db;
 mod diarize;
 mod keystore;
@@ -72,6 +76,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(CaptureEngine::default())
         .manage(Arc::new(AsrEngine::default()))
         .manage(Arc::new(DiarizeEngine::default()))
@@ -119,6 +125,7 @@ pub fn run() {
             // enabled it and the DB is already unlocked (returning users).
             // New users get it started from `init_db` after onboarding.
             mcp::start_if_enabled(app.handle());
+            calendar::spawn_reminder(app.handle().clone());
             tray::setup(app)?;
             Ok(())
         })
@@ -198,6 +205,27 @@ pub fn run() {
             commands::list_customer_summaries,
             commands::mcp_status,
             commands::regenerate_mcp_token,
+            assistant_cmd::list_upcoming,
+            assistant_cmd::account_status,
+            assistant_cmd::connect_google,
+            assistant_cmd::connect_zoom,
+            assistant_cmd::disconnect_account,
+            assistant_cmd::set_zoom_client_secret,
+            assistant_cmd::list_summary_templates,
+            assistant_cmd::save_summary_template,
+            assistant_cmd::reset_summary_template,
+            assistant_cmd::set_meeting_template,
+            assistant_cmd::list_meeting_tasks,
+            assistant_cmd::list_customer_tasks,
+            assistant_cmd::set_task_status,
+            assistant_cmd::ask_meeting,
+            assistant_cmd::ask_customer,
+            assistant_cmd::draft_follow_up,
+            assistant_cmd::publish_follow_up,
+            assistant_cmd::export_meeting_markdown,
+            assistant_cmd::customer_brief,
+            assistant_cmd::import_cloud_transcript,
+            assistant_cmd::import_cloud_meeting,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

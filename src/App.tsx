@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { check } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { Building2, Home, Mic, Settings as SettingsIcon, Users } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
 
 import logo from "@/../src-tauri/icons/128x128.png";
 
@@ -8,9 +12,11 @@ import {
   dbExists,
   getSettings,
   listAsrModels,
+  onCalendarSoon,
   onMenuStartRecording,
   onMenuStopRecording,
   updateSettings,
+  type ExternalLink,
 } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { useSystemTheme } from "@/hooks/useSystemTheme";
@@ -26,7 +32,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 
 export type Route =
   | { name: "home" }
-  | { name: "recording" }
+  | { name: "recording"; link?: ExternalLink }
   | {
       name: "meeting";
       meetingId: string;
@@ -99,6 +105,10 @@ export default function App() {
   const [autoStart, setAutoStart] = useState(false);
   const autoStopRef = useRef(false);
   const [autoStop, setAutoStop] = useState(false);
+  const [startLink, setStartLink] = useState<ExternalLink | null>(null);
+  const [soon, setSoon] = useState<ExternalLink | null>(null);
+  const [updateReady, setUpdateReady] = useState(false);
+  const [installing, setInstalling] = useState(false);
 
   // Tray → RecordingView bridge: one-shot flags that tell RecordingView to
   // run its existing start()/stop() when the user uses the menu bar dropdown.
@@ -138,6 +148,50 @@ export default function App() {
       unlisten?.();
     };
   }, []);
+
+  useEffect(() => {
+    if (route?.name !== "recording" || !route.link) return;
+    setStartLink(route.link);
+    setAutoStart(true);
+  }, [route]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
+    onCalendarSoon((link) => {
+      if (!disposed) setSoon(link);
+    }).then((u) => {
+      if (disposed) u();
+      else unlisten = u;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    check()
+      .then((update) => {
+        if (update) setUpdateReady(true);
+      })
+      .catch(() => {});
+  }, []);
+
+  async function installUpdate() {
+    setInstalling(true);
+    try {
+      const update = await check();
+      if (!update) {
+        setUpdateReady(false);
+        return;
+      }
+      await update.downloadAndInstall();
+      await relaunch();
+    } catch {
+      setInstalling(false);
+    }
+  }
 
   return (
     <TooltipProvider delayDuration={500}>
@@ -195,6 +249,34 @@ export default function App() {
           stays draggable from the top without a floating fixed overlay. */}
         <div className="flex min-w-0 flex-1 flex-col">
           <div data-tauri-drag-region className="h-10 shrink-0" />
+          {(updateReady || soon) && route?.name !== "onboarding" && (
+            <div className="flex items-center justify-between gap-3 border-b bg-secondary/60 px-4 py-2 text-xs">
+              <span className="truncate">
+                {updateReady
+                  ? "An update is ready to install."
+                  : `${soon?.title ?? "A meeting"} starts soon.`}
+              </span>
+              <div className="flex shrink-0 gap-2">
+                {updateReady ? (
+                  <Button size="sm" disabled={installing} onClick={() => void installUpdate()}>
+                    {installing ? "Installing…" : "Install update"}
+                  </Button>
+                ) : (
+                  soon && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setRoute({ name: "recording", link: soon });
+                        setSoon(null);
+                      }}
+                    >
+                      Record
+                    </Button>
+                  )
+                )}
+              </div>
+            </div>
+          )}
           <main className="min-w-0 flex-1 overflow-y-auto">
             {route?.name === "onboarding" && (
               <OnboardingWizard onComplete={() => setRoute({ name: "home" })} />
@@ -206,6 +288,8 @@ export default function App() {
               <RecordingView
                 active={route?.name === "recording"}
                 onNavigate={setRoute}
+                startLink={startLink}
+                onStartLinkConsumed={() => setStartLink(null)}
                 autoStart={autoStart}
                 autoStop={autoStop}
                 onAutoStartHandled={() => {

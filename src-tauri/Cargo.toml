@@ -93,6 +93,11 @@ schemars = "1"       # JsonSchema derives for MCP tool parameter structs
 tokio-util = "0.7"   # CancellationToken for MCP server shutdown
 subtle = "2"         # constant-time bearer-token compare
 tauri-plugin-clipboard-manager = "2"  # "Copy" button for the MCP connect snippet
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+objc2-event-kit = "0.3"
+sha2 = "0.10"
+base64 = "0.22"
 
 [dev-dependencies]
 # MCP integration test drives the server with plain JSON-RPC over reqwest
